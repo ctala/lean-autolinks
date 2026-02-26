@@ -3,14 +3,14 @@
  * Plugin Name: Lean Auto-Links
  * Plugin URI:  https://github.com/ctala/lean-autolinks
  * Description: Lightweight, configurable auto-linking engine. Custom keywords, affiliate links, glossary terms — all managed from one place. REST API included.
- * Version:     1.0.0
+ * Version:     1.1.0
  * Author:      Cristian Tala
  * Author URI:  https://cristiantala.com
  * License:     GPL-2.0-or-later
  * Text Domain: lean-autolinks
  *
  * Features:
- * - Custom keyword → URL mapping with optional "sponsored" flag
+ * - Custom keyword → URL mapping with per-keyword "sponsored" and "nofollow" flags
  * - Configurable: skip headings, skip titles, skip images alt, etc.
  * - REST API for programmatic keyword management (CRUD)
  * - Bulk import via API (glossary terms, actors, affiliate links)
@@ -24,7 +24,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
-define( 'LAL_VERSION', '1.0.0' );
+define( 'LAL_VERSION', '1.1.0' );
 define( 'LAL_PLUGIN_FILE', __FILE__ );
 define( 'LAL_PLUGIN_DIR', plugin_dir_path( __FILE__ ) );
 
@@ -39,17 +39,29 @@ function lal_get_defaults() {
 		'max_per_keyword'    => 1,
 		'min_term_length'    => 3,
 		'cache_hours'        => 24,
-		'post_types'         => array( 'post', 'page' ),
+		'post_types'         => null, // null = auto-detect all public post types
 		'external_new_tab'   => true,
-		'sponsored_rel'      => true,
 		'skip_headings'      => true,
 		'skip_captions'      => true,
 		'skip_blockquotes'   => false,
-		'skip_title'         => true, // Don't link the post's own title if it appears in content
+		'skip_title'         => true,
 		'case_sensitive'     => false,
-		'add_nofollow'       => false, // Add rel="nofollow" to external links
 		'link_class'         => 'lal-autolink',
 	);
+}
+
+/**
+ * Get active post types (auto-detect if not explicitly configured).
+ */
+function lal_get_active_post_types() {
+	$settings = lal_get_settings();
+	if ( ! empty( $settings['post_types'] ) && is_array( $settings['post_types'] ) ) {
+		return $settings['post_types'];
+	}
+	// Auto: all public post types except attachment.
+	$types = get_post_types( array( 'public' => true ), 'names' );
+	unset( $types['attachment'] );
+	return array_values( $types );
 }
 
 function lal_get_settings() {
@@ -115,6 +127,7 @@ function lal_get_keywords() {
 			'term'      => $term,
 			'url'       => $url,
 			'sponsored' => ! empty( $entry['sponsored'] ),
+			'nofollow'  => ! empty( $entry['nofollow'] ),
 			'group'     => sanitize_key( $entry['group'] ?? 'custom' ),
 			'active'    => true,
 		);
@@ -154,7 +167,7 @@ function lal_filter_content( $content ) {
 		return $content;
 	}
 
-	if ( ! in_array( get_post_type(), (array) $settings['post_types'], true ) ) {
+	if ( ! in_array( get_post_type(), lal_get_active_post_types(), true ) ) {
 		return $content;
 	}
 
@@ -218,10 +231,10 @@ function lal_filter_content( $content ) {
 			$attrs .= ' target="_blank"';
 			$rel_parts[] = 'noopener';
 		}
-		if ( ! empty( $entry['sponsored'] ) && ! empty( $settings['sponsored_rel'] ) ) {
+		if ( ! empty( $entry['sponsored'] ) ) {
 			$rel_parts[] = 'sponsored';
 		}
-		if ( $is_external && ! empty( $settings['add_nofollow'] ) ) {
+		if ( ! empty( $entry['nofollow'] ) ) {
 			$rel_parts[] = 'nofollow';
 		}
 		if ( ! empty( $rel_parts ) ) {
@@ -352,13 +365,11 @@ function lal_sanitize_settings( $input ) {
 	$clean['min_term_length']  = max( 1, (int) ( $input['min_term_length'] ?? $defaults['min_term_length'] ) );
 	$clean['cache_hours']      = max( 0, (int) ( $input['cache_hours'] ?? $defaults['cache_hours'] ) );
 	$clean['external_new_tab'] = ! empty( $input['external_new_tab'] );
-	$clean['sponsored_rel']    = ! empty( $input['sponsored_rel'] );
 	$clean['skip_headings']    = ! empty( $input['skip_headings'] );
 	$clean['skip_captions']    = ! empty( $input['skip_captions'] );
 	$clean['skip_blockquotes'] = ! empty( $input['skip_blockquotes'] );
 	$clean['skip_title']       = ! empty( $input['skip_title'] );
 	$clean['case_sensitive']   = ! empty( $input['case_sensitive'] );
-	$clean['add_nofollow']     = ! empty( $input['add_nofollow'] );
 	$clean['link_class']       = sanitize_html_class( $input['link_class'] ?? $defaults['link_class'] );
 
 	// Post types — from checkbox array.
@@ -386,6 +397,7 @@ function lal_sanitize_keywords_input( $input ) {
 			'term'      => $term,
 			'url'       => $url,
 			'sponsored' => ! empty( $item['sponsored'] ),
+			'nofollow'  => ! empty( $item['nofollow'] ),
 			'group'     => sanitize_key( $item['group'] ?? 'custom' ),
 			'active'    => isset( $item['active'] ) ? ! empty( $item['active'] ) : true,
 		);
@@ -464,15 +476,16 @@ function lal_render_keywords_tab( $keywords ) {
 		</p>
 		<?php endif; ?>
 
-		<table class="widefat" id="lal-keywords-table" style="max-width:1100px;">
+		<table class="widefat" id="lal-keywords-table" style="max-width:1200px;">
 			<thead>
 				<tr>
-					<th style="width:5%;">On</th>
-					<th style="width:25%;">Keyword</th>
-					<th style="width:35%;">URL</th>
-					<th style="width:12%;">Group</th>
-					<th style="width:5%;">Sp</th>
-					<th style="width:8%;"></th>
+					<th style="width:4%;">On</th>
+					<th style="width:22%;">Keyword</th>
+					<th style="width:32%;">URL</th>
+					<th style="width:11%;">Group</th>
+					<th style="width:4%;" title="rel=sponsored">Sp</th>
+					<th style="width:4%;" title="rel=nofollow">NF</th>
+					<th style="width:6%;"></th>
 				</tr>
 			</thead>
 			<tbody>
@@ -496,6 +509,10 @@ function lal_render_keywords_tab( $keywords ) {
 					<td style="text-align:center;">
 						<input type="checkbox" name="lal_keywords[<?php echo (int) $i; ?>][sponsored]"
 						       value="1" <?php checked( ! empty( $kw['sponsored'] ) ); ?> />
+					</td>
+					<td style="text-align:center;">
+						<input type="checkbox" name="lal_keywords[<?php echo (int) $i; ?>][nofollow]"
+						       value="1" <?php checked( ! empty( $kw['nofollow'] ) ); ?> />
 					</td>
 					<td><button type="button" class="button lal-remove-kw">&times;</button></td>
 				</tr>
@@ -526,6 +543,7 @@ function lal_render_keywords_tab( $keywords ) {
 				+'<td><input type="url" name="lal_keywords['+idx+'][url]" class="regular-text" style="width:100%;"/></td>'
 				+'<td><input type="text" name="lal_keywords['+idx+'][group]" value="custom" style="width:100%;"/></td>'
 				+'<td style="text-align:center;"><input type="checkbox" name="lal_keywords['+idx+'][sponsored]" value="1"/></td>'
+				+'<td style="text-align:center;"><input type="checkbox" name="lal_keywords['+idx+'][nofollow]" value="1"/></td>'
 				+'<td><button type="button" class="button lal-remove-kw">&times;</button></td>';
 			tbody.appendChild(tr);
 		}
@@ -564,14 +582,18 @@ function lal_render_settings_tab( $settings, $post_types ) {
 			<tr>
 				<th>Post types</th>
 				<td>
-					<?php foreach ( $post_types as $pt ) : ?>
+					<?php
+					$active_types = lal_get_active_post_types();
+					foreach ( $post_types as $pt ) :
+					?>
 						<label style="display:block;margin-bottom:4px;">
 							<input type="checkbox" name="lal_settings[post_types][]"
 							       value="<?php echo esc_attr( $pt->name ); ?>"
-							       <?php checked( in_array( $pt->name, (array) $settings['post_types'], true ) ); ?> />
+							       <?php checked( in_array( $pt->name, $active_types, true ) ); ?> />
 							<?php echo esc_html( $pt->labels->singular_name ); ?> (<code><?php echo esc_html( $pt->name ); ?></code>)
 						</label>
 					<?php endforeach; ?>
+					<p class="description">Por defecto todos los post types públicos están activos.</p>
 				</td>
 			</tr>
 			<tr>
@@ -632,17 +654,19 @@ function lal_render_settings_tab( $settings, $post_types ) {
 				<td>
 					<label style="display:block;margin-bottom:6px;">
 						<input type="checkbox" name="lal_settings[external_new_tab]" value="1" <?php checked( $settings['external_new_tab'] ); ?> />
-						Abrir en nueva pestaña (<code>target="_blank"</code>)
+						Abrir links externos en nueva pestaña (<code>target="_blank"</code>)
 					</label>
-					<label style="display:block;margin-bottom:6px;">
-						<input type="checkbox" name="lal_settings[sponsored_rel]" value="1" <?php checked( $settings['sponsored_rel'] ); ?> />
-						Agregar <code>rel="sponsored"</code> a keywords marcados como sponsored
-					</label>
-					<label style="display:block;margin-bottom:6px;">
-						<input type="checkbox" name="lal_settings[add_nofollow]" value="1" <?php checked( $settings['add_nofollow'] ); ?> />
-						Agregar <code>rel="nofollow"</code> a todos los links externos
-					</label>
-					<label style="display:block;margin-bottom:6px;">
+					<p class="description"><code>rel="sponsored"</code> y <code>rel="nofollow"</code> se configuran por keyword en la tabla de Keywords.</p>
+				</td>
+			</tr>
+		</table>
+
+		<h3>Matching</h3>
+		<table class="form-table">
+			<tr>
+				<th>Case sensitive</th>
+				<td>
+					<label>
 						<input type="checkbox" name="lal_settings[case_sensitive]" value="1" <?php checked( $settings['case_sensitive'] ); ?> />
 						Match case-sensitive (por defecto: case-insensitive)
 					</label>
@@ -658,6 +682,7 @@ function lal_render_settings_tab( $settings, $post_types ) {
 function lal_render_stats_tab( $settings, $keywords ) {
 	$groups = array();
 	$sponsored_count = 0;
+	$nofollow_count = 0;
 	$active_count = 0;
 
 	foreach ( $keywords as $kw ) {
@@ -665,6 +690,9 @@ function lal_render_stats_tab( $settings, $keywords ) {
 		$groups[ $g ] = ( $groups[ $g ] ?? 0 ) + 1;
 		if ( ! empty( $kw['sponsored'] ) ) {
 			$sponsored_count++;
+		}
+		if ( ! empty( $kw['nofollow'] ) ) {
+			$nofollow_count++;
 		}
 		if ( ! isset( $kw['active'] ) || $kw['active'] ) {
 			$active_count++;
@@ -678,7 +706,8 @@ function lal_render_stats_tab( $settings, $keywords ) {
 		<tr><th>Keywords totales</th><td><?php echo esc_html( count( $keywords ) ); ?></td></tr>
 		<tr><th>Keywords activos</th><td><strong><?php echo esc_html( $active_count ); ?></strong></td></tr>
 		<tr><th>Sponsored</th><td><?php echo esc_html( $sponsored_count ); ?></td></tr>
-		<tr><th>Post types</th><td><code><?php echo esc_html( implode( ', ', (array) $settings['post_types'] ) ); ?></code></td></tr>
+		<tr><th>Nofollow</th><td><?php echo esc_html( $nofollow_count ); ?></td></tr>
+		<tr><th>Post types</th><td><code><?php echo esc_html( implode( ', ', lal_get_active_post_types() ) ); ?></code></td></tr>
 		<tr><th>Máx links/post</th><td><?php echo esc_html( $settings['max_per_post'] ); ?></td></tr>
 	</table>
 
@@ -831,6 +860,7 @@ function lal_rest_add_keywords( $request ) {
 			'term'      => $term,
 			'url'       => $url,
 			'sponsored' => ! empty( $item['sponsored'] ),
+			'nofollow'  => ! empty( $item['nofollow'] ),
 			'group'     => sanitize_key( $item['group'] ?? 'custom' ),
 			'active'    => isset( $item['active'] ) ? ! empty( $item['active'] ) : true,
 		);
