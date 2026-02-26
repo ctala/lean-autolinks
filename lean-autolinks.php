@@ -3,14 +3,14 @@
  * Plugin Name: Lean Auto-Links
  * Plugin URI:  https://github.com/ctala/lean-autolinks
  * Description: Lightweight, configurable auto-linking engine. Custom keywords, affiliate links, glossary terms — all managed from one place. REST API included.
- * Version:     1.1.0
+ * Version:     1.2.0
  * Author:      Cristian Tala
  * Author URI:  https://cristiantala.com
  * License:     GPL-2.0-or-later
  * Text Domain: lean-autolinks
  *
  * Features:
- * - Custom keyword → URL mapping with per-keyword "sponsored" and "nofollow" flags
+ * - Custom keyword → URL mapping with per-keyword "sponsored" and "dofollow" flags
  * - Configurable: skip headings, skip titles, skip images alt, etc.
  * - REST API for programmatic keyword management (CRUD)
  * - Bulk import via API (glossary terms, actors, affiliate links)
@@ -24,7 +24,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
-define( 'LAL_VERSION', '1.1.0' );
+define( 'LAL_VERSION', '1.2.0' );
 define( 'LAL_PLUGIN_FILE', __FILE__ );
 define( 'LAL_PLUGIN_DIR', plugin_dir_path( __FILE__ ) );
 
@@ -40,7 +40,8 @@ function lal_get_defaults() {
 		'min_term_length'    => 3,
 		'cache_hours'        => 24,
 		'post_types'         => null, // null = auto-detect all public post types
-		'external_new_tab'   => true,
+		'external_new_tab'         => true,
+		'default_nofollow_external' => true, // External links are nofollow by default; per-keyword "dofollow" overrides
 		'skip_headings'      => true,
 		'skip_captions'      => true,
 		'skip_blockquotes'   => false,
@@ -127,7 +128,7 @@ function lal_get_keywords() {
 			'term'      => $term,
 			'url'       => $url,
 			'sponsored' => ! empty( $entry['sponsored'] ),
-			'nofollow'  => ! empty( $entry['nofollow'] ),
+			'dofollow'  => ! empty( $entry['dofollow'] ),
 			'group'     => sanitize_key( $entry['group'] ?? 'custom' ),
 			'active'    => true,
 		);
@@ -234,7 +235,8 @@ function lal_filter_content( $content ) {
 		if ( ! empty( $entry['sponsored'] ) ) {
 			$rel_parts[] = 'sponsored';
 		}
-		if ( ! empty( $entry['nofollow'] ) ) {
+		// Nofollow logic: global default for external, per-keyword dofollow overrides
+		if ( $is_external && ! empty( $settings['default_nofollow_external'] ) && empty( $entry['dofollow'] ) ) {
 			$rel_parts[] = 'nofollow';
 		}
 		if ( ! empty( $rel_parts ) ) {
@@ -364,7 +366,8 @@ function lal_sanitize_settings( $input ) {
 	$clean['max_per_keyword']  = max( 1, (int) ( $input['max_per_keyword'] ?? $defaults['max_per_keyword'] ) );
 	$clean['min_term_length']  = max( 1, (int) ( $input['min_term_length'] ?? $defaults['min_term_length'] ) );
 	$clean['cache_hours']      = max( 0, (int) ( $input['cache_hours'] ?? $defaults['cache_hours'] ) );
-	$clean['external_new_tab'] = ! empty( $input['external_new_tab'] );
+	$clean['external_new_tab']          = ! empty( $input['external_new_tab'] );
+	$clean['default_nofollow_external'] = ! empty( $input['default_nofollow_external'] );
 	$clean['skip_headings']    = ! empty( $input['skip_headings'] );
 	$clean['skip_captions']    = ! empty( $input['skip_captions'] );
 	$clean['skip_blockquotes'] = ! empty( $input['skip_blockquotes'] );
@@ -397,7 +400,7 @@ function lal_sanitize_keywords_input( $input ) {
 			'term'      => $term,
 			'url'       => $url,
 			'sponsored' => ! empty( $item['sponsored'] ),
-			'nofollow'  => ! empty( $item['nofollow'] ),
+			'dofollow'  => ! empty( $item['dofollow'] ),
 			'group'     => sanitize_key( $item['group'] ?? 'custom' ),
 			'active'    => isset( $item['active'] ) ? ! empty( $item['active'] ) : true,
 		);
@@ -462,8 +465,10 @@ function lal_render_keywords_tab( $keywords ) {
 		<?php settings_fields( 'lal_keywords_group' ); ?>
 
 		<p class="description">
-			Keywords se auto-linkean en el contenido de tus posts. Marca <strong>Sp</strong> para affiliate links (<code>rel="sponsored"</code>).
-			Usa <strong>Group</strong> para organizar (custom, glosario, actores, affiliate, etc.).
+			Keywords se auto-linkean en el contenido de tus posts.<br/>
+			<strong>Sp</strong> = <code>rel="sponsored"</code> (affiliate links) &nbsp;|&nbsp;
+			<strong>DF</strong> = dofollow (override del nofollow global para externos) &nbsp;|&nbsp;
+			<strong>Group</strong> = organización (custom, glosario, actores, affiliate, etc.)
 		</p>
 
 		<?php if ( ! empty( $groups ) ) : ?>
@@ -484,7 +489,7 @@ function lal_render_keywords_tab( $keywords ) {
 					<th style="width:32%;">URL</th>
 					<th style="width:11%;">Group</th>
 					<th style="width:4%;" title="rel=sponsored">Sp</th>
-					<th style="width:4%;" title="rel=nofollow">NF</th>
+					<th style="width:4%;" title="Override nofollow → dofollow">DF</th>
 					<th style="width:6%;"></th>
 				</tr>
 			</thead>
@@ -511,8 +516,8 @@ function lal_render_keywords_tab( $keywords ) {
 						       value="1" <?php checked( ! empty( $kw['sponsored'] ) ); ?> />
 					</td>
 					<td style="text-align:center;">
-						<input type="checkbox" name="lal_keywords[<?php echo (int) $i; ?>][nofollow]"
-						       value="1" <?php checked( ! empty( $kw['nofollow'] ) ); ?> />
+						<input type="checkbox" name="lal_keywords[<?php echo (int) $i; ?>][dofollow]"
+						       value="1" <?php checked( ! empty( $kw['dofollow'] ) ); ?> />
 					</td>
 					<td><button type="button" class="button lal-remove-kw">&times;</button></td>
 				</tr>
@@ -543,7 +548,7 @@ function lal_render_keywords_tab( $keywords ) {
 				+'<td><input type="url" name="lal_keywords['+idx+'][url]" class="regular-text" style="width:100%;"/></td>'
 				+'<td><input type="text" name="lal_keywords['+idx+'][group]" value="custom" style="width:100%;"/></td>'
 				+'<td style="text-align:center;"><input type="checkbox" name="lal_keywords['+idx+'][sponsored]" value="1"/></td>'
-				+'<td style="text-align:center;"><input type="checkbox" name="lal_keywords['+idx+'][nofollow]" value="1"/></td>'
+				+'<td style="text-align:center;"><input type="checkbox" name="lal_keywords['+idx+'][dofollow]" value="1"/></td>'
 				+'<td><button type="button" class="button lal-remove-kw">&times;</button></td>';
 			tbody.appendChild(tr);
 		}
@@ -656,7 +661,14 @@ function lal_render_settings_tab( $settings, $post_types ) {
 						<input type="checkbox" name="lal_settings[external_new_tab]" value="1" <?php checked( $settings['external_new_tab'] ); ?> />
 						Abrir links externos en nueva pestaña (<code>target="_blank"</code>)
 					</label>
-					<p class="description"><code>rel="sponsored"</code> y <code>rel="nofollow"</code> se configuran por keyword en la tabla de Keywords.</p>
+					<label style="display:block;margin-bottom:6px;">
+						<input type="checkbox" name="lal_settings[default_nofollow_external]" value="1" <?php checked( $settings['default_nofollow_external'] ); ?> />
+						<code>rel="nofollow"</code> por defecto en links externos
+					</label>
+					<p class="description">
+						Links externos son <code>nofollow</code> por defecto. Marca <strong>DF</strong> (dofollow) en un keyword para overridear.<br/>
+						<code>rel="sponsored"</code> se configura por keyword con la columna <strong>Sp</strong>.
+					</p>
 				</td>
 			</tr>
 		</table>
@@ -682,7 +694,7 @@ function lal_render_settings_tab( $settings, $post_types ) {
 function lal_render_stats_tab( $settings, $keywords ) {
 	$groups = array();
 	$sponsored_count = 0;
-	$nofollow_count = 0;
+	$dofollow_count = 0;
 	$active_count = 0;
 
 	foreach ( $keywords as $kw ) {
@@ -691,8 +703,8 @@ function lal_render_stats_tab( $settings, $keywords ) {
 		if ( ! empty( $kw['sponsored'] ) ) {
 			$sponsored_count++;
 		}
-		if ( ! empty( $kw['nofollow'] ) ) {
-			$nofollow_count++;
+		if ( ! empty( $kw['dofollow'] ) ) {
+			$dofollow_count++;
 		}
 		if ( ! isset( $kw['active'] ) || $kw['active'] ) {
 			$active_count++;
@@ -706,7 +718,8 @@ function lal_render_stats_tab( $settings, $keywords ) {
 		<tr><th>Keywords totales</th><td><?php echo esc_html( count( $keywords ) ); ?></td></tr>
 		<tr><th>Keywords activos</th><td><strong><?php echo esc_html( $active_count ); ?></strong></td></tr>
 		<tr><th>Sponsored</th><td><?php echo esc_html( $sponsored_count ); ?></td></tr>
-		<tr><th>Nofollow</th><td><?php echo esc_html( $nofollow_count ); ?></td></tr>
+		<tr><th>Dofollow overrides</th><td><?php echo esc_html( $dofollow_count ); ?></td></tr>
+		<tr><th>Nofollow global</th><td><?php echo $settings['default_nofollow_external'] ? '✅ Activo (externos)' : '❌ Desactivado'; ?></td></tr>
 		<tr><th>Post types</th><td><code><?php echo esc_html( implode( ', ', lal_get_active_post_types() ) ); ?></code></td></tr>
 		<tr><th>Máx links/post</th><td><?php echo esc_html( $settings['max_per_post'] ); ?></td></tr>
 	</table>
@@ -860,7 +873,7 @@ function lal_rest_add_keywords( $request ) {
 			'term'      => $term,
 			'url'       => $url,
 			'sponsored' => ! empty( $item['sponsored'] ),
-			'nofollow'  => ! empty( $item['nofollow'] ),
+			'dofollow'  => ! empty( $item['dofollow'] ),
 			'group'     => sanitize_key( $item['group'] ?? 'custom' ),
 			'active'    => isset( $item['active'] ) ? ! empty( $item['active'] ) : true,
 		);
