@@ -1,0 +1,29 @@
+Lean Auto-Links - WordPress Plugin
+Copyright (C) 2026 Cristian Tala (https://cristiantala.com)
+
+This program is free software; you can redistribute it and/or modify
+it under the terms of the GNU General Public License as published by
+the Free Software Foundation; either version 2 of the License, or
+(at your option) any later version.
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+GNU General Public License for more details.
+
+You should have received a copy of the GNU General Public License
+along with this program; if not, see https://www.gnu.org/licenses/gpl-2.0.html
+
+──────────────────────────────────────────────────────────────────────
+ATTRIBUTION NOTICE
+
+This plugin and its source code are the original work of Cristian Tala.
+Any redistribution, modification, derivative work, or fork MUST retain:
+
+  • This copyright notice (Cristian Tala — https://cristiantala.com)
+  • The "Author" header in the main PHP file
+  • A link or reference to the original repository:
+    https://github.com/ctala/lean-autolinks
+
+Commercial use is permitted under GPL terms. Attribution is required.
+──────────────────────────────────────────────────────────────────────
